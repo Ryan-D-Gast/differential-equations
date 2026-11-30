@@ -1,6 +1,6 @@
 use crate::{
     error::Error,
-    interpolate::Interpolation,
+    interpolate::{Interpolation, interpolation_out_of_bounds},
     linalg::{Matrix, lin_solve, lu_decomp},
     methods::{Ordinary, h_init::InitialStepSize},
     ode::{ODE, OrdinaryNumericalMethod},
@@ -484,7 +484,7 @@ impl<T: Real, Y: State<T>> OrdinaryNumericalMethod<T, Y>
 
 impl<T: Real, Y: State<T>> Interpolation<T, Y> for BackwardDifferentiationFormula<Ordinary, T, Y> {
     fn interpolate(&mut self, t_interp: T) -> Result<Y, Error<T, Y>> {
-        if t_interp < self.t_prev || t_interp > self.t {
+        if interpolation_out_of_bounds(t_interp, self.t_prev, self.t) {
             return Err(Error::OutOfBounds {
                 t_interp,
                 t_prev: self.t_prev,

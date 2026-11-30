@@ -2,7 +2,7 @@
 
 use crate::{
     error::Error,
-    interpolate::{Interpolation, linear_interpolate},
+    interpolate::{Interpolation, interpolation_out_of_bounds, linear_interpolate},
     linalg::{component_multiply, component_square},
     sde::{SDE, StochasticNumericalMethod},
     stats::Evals,
@@ -208,7 +208,7 @@ impl<T: Real, Y: State<T>> StochasticNumericalMethod<T, Y> for Milstein<T, Y> {
 
 impl<T: Real, Y: State<T>> Interpolation<T, Y> for Milstein<T, Y> {
     fn interpolate(&mut self, t_interp: T) -> Result<Y, Error<T, Y>> {
-        if t_interp < self.t_prev || t_interp > self.t {
+        if interpolation_out_of_bounds(t_interp, self.t_prev, self.t) {
             return Err(Error::OutOfBounds {
                 t_interp,
                 t_prev: self.t_prev,

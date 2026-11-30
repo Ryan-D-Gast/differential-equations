@@ -186,7 +186,7 @@ impl<T: Real, Y: State<T>> crate::interpolate::Interpolation<T, Y>
     for SymplecticIntegrator<Ordinary, Fixed, T, Y, 2>
 {
     fn interpolate(&mut self, t_interp: T) -> Result<Y, Error<T, Y>> {
-        if t_interp < self.t_prev() || t_interp > self.t {
+        if crate::interpolate::interpolation_out_of_bounds(t_interp, self.t_prev(), self.t) {
             return Err(Error::OutOfBounds {
                 t_interp,
                 t_prev: self.t_prev(),

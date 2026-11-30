@@ -2,7 +2,7 @@
 
 use crate::{
     error::Error,
-    interpolate::{Interpolation, cubic_hermite_interpolate},
+    interpolate::{Interpolation, cubic_hermite_interpolate, interpolation_out_of_bounds},
     methods::{Adaptive, Ordinary, h_init::InitialStepSize},
     ode::{ODE, OrdinaryNumericalMethod},
     stats::Evals,
@@ -333,7 +333,7 @@ impl<T: Real, Y: State<T>> Interpolation<T, Y>
 {
     fn interpolate(&mut self, t_interp: T) -> Result<Y, Error<T, Y>> {
         // Check if t is within the range of the solver
-        if t_interp < self.t_old || t_interp > self.t {
+        if interpolation_out_of_bounds(t_interp, self.t_old, self.t) {
             return Err(Error::OutOfBounds {
                 t_interp,
                 t_prev: self.t_old,

@@ -75,6 +75,7 @@ pub struct TEvalSolout<T: Real> {
     t_evals: Vec<T>,
     /// Next evaluation point index
     next_eval_idx: usize,
+    final_time: T,
     /// Direction of integration (positive for forward, negative for backward)
     integration_direction: T,
 }
@@ -98,6 +99,9 @@ where
     {
         // Process evaluation points that fall within current step
         let mut idx = self.next_eval_idx;
+        let at_final_step = t_curr != t_prev
+            && (self.final_time - t_curr).abs()
+                <= T::default_epsilon() * T::from_f64(10.0).expect("10 is representable");
         while idx < self.t_evals.len() {
             let t_eval = self.t_evals[idx];
 
@@ -108,9 +112,12 @@ where
                 (t_eval == t_prev && idx == 0) || (t_eval < t_prev && t_eval >= t_curr)
             };
 
-            if in_range {
-                // If the evaluation point is exactly at the current step, just use the solver's state
-                if t_eval == t_curr {
+            // The solve loop can finish within roundoff of the requested final time.
+            let at_rounded_end = at_final_step
+                && (t_eval - t_curr) * self.integration_direction > T::zero()
+                && (t_eval - self.final_time) * self.integration_direction <= T::zero();
+            if in_range || at_rounded_end {
+                if t_eval == t_curr || at_rounded_end {
                     solution.push(t_eval, y_curr.clone());
                 } else {
                     // Otherwise interpolate
@@ -166,6 +173,7 @@ impl<T: Real> TEvalSolout<T> {
         TEvalSolout {
             t_evals: sorted_t_evals,
             next_eval_idx: 0,
+            final_time: tf,
             integration_direction,
         }
     }
