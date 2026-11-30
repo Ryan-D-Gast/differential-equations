@@ -85,6 +85,9 @@ Generics `<const L: usize, T, Y>` are used: `L` is the number of discrete lags, 
 
 A crucial component for solving DDEs is the **history function**. This function, `phi(t)`, provides the solution `y(t)` for all times `t <= t0`, where `t0` is the initial time of the simulation. The solver uses this function to look up values of `y` at past times when evaluating delayed terms, especially at the beginning of the integration interval.
 
+If a stage needs a delayed value beyond the last accepted step, the solver retries with a shorter step. This also applies to fixed-step methods. If the lag requires a step below `h_min`, the solve returns a step-size error.
+
+
 The history function is provided when creating a `DDE IVP builder` and should have the signature `Fn(T) -> V`.
 
 ```rust

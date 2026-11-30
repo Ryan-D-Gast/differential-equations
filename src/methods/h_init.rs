@@ -138,10 +138,9 @@ impl InitialStepSize<Ordinary> {
 impl InitialStepSize<Delay> {
     /// Automatically compute an initial step size for DDEs
     ///
-    /// This function implements a robust algorithm to estimate an appropriate
-    /// initial step size for delay differential equations, taking into account
-    /// the delay structure and ensuring that the initial step doesn't violate
-    /// the delay conditions.
+    /// The estimator uses the prescribed history and an Euler prediction for
+    /// delayed times inside its initial probe. The solver checks lag limits
+    /// again at each stage of the actual step.
     ///
     /// # Arguments
     ///
@@ -213,60 +212,24 @@ impl InitialStepSize<Delay> {
         h = h.min(h_max.abs());
         h *= posneg_init;
 
-        let mut y1 = y0.plus_scaled(h, f0);
-        let mut t1 = t0 + h;
+        let t1 = t0 + h;
+        let y1 = y0.plus_scaled(h, f0);
         let mut f1 = y0.zeros_like();
+        let mut lags = [T::zero(); L];
+        dde.lags(t1, &y1, &mut lags);
 
-        let mut current_lags_init = [T::zero(); L];
         let mut yd_init = core::array::from_fn(|_| y0.zeros_like());
-
-        // Ensure initial step's delayed points are valid
-        if L > 0 {
-            loop {
-                // Adjust h if t1 - lag is "beyond" t0 for phi
-                dde.lags(t1, &y1, &mut current_lags_init);
-                let mut reduce_h_for_lag = false;
-                let mut h_candidate_from_lag = h.abs();
-
-                for i in 0..L {
-                    if current_lags_init[i] <= T::zero() {
-                        /* error or skip */
-                        continue;
-                    }
-                    let t_delayed = t1 - current_lags_init[i];
-                    if (t_delayed - t0) * posneg_init < -T::default_epsilon() { // t_delayed is "before" t0
-                        // This is fine, phi will be used.
-                    } else {
-                        // t_delayed is "at or after" t0. This means current h is too large.
-                        // We need t1 - lag <= t0  => h + t0 - lag <= t0 => h <= lag
-                        h_candidate_from_lag = h_candidate_from_lag
-                            .min(current_lags_init[i].abs() * T::from_f64(0.99).unwrap()); // Reduce h to be less than this lag
-                        reduce_h_for_lag = true;
-                    }
-                }
-
-                if reduce_h_for_lag && h_candidate_from_lag < h.abs() {
-                    h = h_candidate_from_lag * posneg_init;
-                    if h.abs() < h_min.abs() {
-                        h = h_min * posneg_init;
-                    } // Respect h_min
-                    if h.abs() < T::default_epsilon() {
-                        // Avoid zero step
-                        return h_min.abs().max(T::from_f64(1e-6).unwrap()) * posneg_init;
-                    }
-                    y1 = y0.plus_scaled(h, f0);
-                    t1 = t0 + h;
-                    // Loop again with new h
-                } else {
-                    break; // h is fine regarding lags for phi
-                }
+        for (lag, value) in lags.into_iter().zip(&mut yd_init) {
+            if !lag.is_finite() || lag * posneg_init < T::zero() {
+                return h.abs().max(h_min.abs()).min((tf - t0).abs()) * posneg_init;
             }
-            // Populate yd_init for the diff call
-            dde.lags(t1, &y1, &mut current_lags_init); // Recalculate lags with final t1, y1
-            for i in 0..L {
-                let t_delayed = t1 - current_lags_init[i];
-                yd_init[i] = phi(t_delayed);
-            }
+            let t_delayed = t1 - lag;
+            *value = if (t_delayed - t0) * posneg_init < T::zero() {
+                phi(t_delayed)
+            } else {
+                // This Euler prediction is used only to estimate the initial step size.
+                y0.plus_scaled(t_delayed - t0, f0)
+            };
         }
 
         dde.diff(t1, &y1, &yd_init, &mut f1);
