@@ -313,6 +313,26 @@ impl<
                 }
             }
 
+            // Dense output stages
+            if self.bi.is_some() && I > S {
+                self.k[self.stages] = self.dydt.clone();
+                for i in S + 1..I {
+                    let mut y_stage = self.y.clone();
+                    for j in 0..i {
+                        y_stage.add_scaled(self.a[i][j] * self.h, &self.k[j]);
+                    }
+
+                    let t_stage = self.t + self.c[i] * self.h;
+                    dde.lags(t_stage, &y_stage, &mut delays);
+                    if let Err(e) = self.lagvals(t_stage, &delays, &mut y_delayed, phi) {
+                        self.status = Status::Error(e.clone());
+                        return Err(e);
+                    }
+                    dde.diff(t_stage, &y_stage, &y_delayed, &mut self.k[i]);
+                    evals.function += 1;
+                }
+            }
+
             // Prepare dense output / interpolation
             self.cont[0] = self.y.clone();
             let ydiff = y_new.minus(&self.y);
@@ -326,32 +346,11 @@ impl<
             cont3.add_scaled(-T::one(), &bspl);
             self.cont[3] = cont3;
 
-            // Dense output stages
-            if self.bi.is_some() {
-                if I > S {
-                    self.k[self.stages] = self.dydt.clone();
-                    for i in S + 1..I {
-                        let mut y_stage = self.y.clone();
-                        for j in 0..i {
-                            y_stage.add_scaled(self.a[i][j] * self.h, &self.k[j]);
-                        }
-
-                        let t_stage = self.t + self.c[i] * self.h;
-                        dde.lags(t_stage, &y_stage, &mut delays);
-                        if let Err(e) = self.lagvals(t_stage, &delays, &mut y_delayed, phi) {
-                            self.status = Status::Error(e.clone());
-                            return Err(e);
-                        }
-                        dde.diff(t_stage, &y_stage, &y_delayed, &mut self.k[i]);
-                        evals.function += 1;
-                    }
-                }
-
+            if let Some(bi) = &self.bi {
                 // Dense output coefficients
                 for i in 4..self.order {
                     self.cont[i].fill(T::zero());
                     for j in 0..self.dense_stages {
-                        let bi = self.bi.as_ref().expect("dense output coefficients checked");
                         self.cont[i].add_scaled(bi[i][j], &self.k[j]);
                     }
                     self.cont[i].scale_by(self.h);

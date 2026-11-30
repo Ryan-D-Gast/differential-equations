@@ -76,3 +76,32 @@ fn interpolation() {
         solver_name: DOP853, solver: ExplicitRungeKutta::dop853()
     }
 }
+
+#[test]
+fn dop853_extra_stages_keep_the_previous_interpolant() {
+    let lag = 0.15_f64;
+    let result = IVP::dde_from_fn(
+        |t, _: &f64, yd: &[f64; 1], dy: &mut f64| {
+            assert!(
+                (yd[0] - (1.0 + t - lag)).abs() < 1e-12,
+                "DOP853 delayed state at {t}: {}",
+                yd[0]
+            );
+            *dy = yd[0] - t + lag;
+        },
+        |_, _, lags| lags[0] = lag,
+        0.0,
+        0.2,
+        1.0,
+        |t| 1.0 + t,
+    )
+    .t_eval([0.05, 0.15, 0.2])
+    .method(ExplicitRungeKutta::dop853().h0(0.1).h_max(0.1))
+    .solve()
+    .unwrap();
+
+    assert_eq!(result.t, [0.05, 0.15, 0.2]);
+    for (t, y) in result.t.iter().zip(result.y) {
+        assert!((y - (1.0 + t)).abs() < 1e-12, "DOP853 at {t}: {y}");
+    }
+}
