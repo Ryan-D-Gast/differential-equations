@@ -55,6 +55,8 @@ pub struct BackwardDifferentiationFormula<E, T: Real, Y: State<T>> {
     y_prev: Y,
     h_prev: T,
     d: [Y; BACKWARD_DIFFERENTIATION_FORMULA_ROWS],
+    dense_d: [Y; MAX_ORDER + 1],
+    dense_order: Option<usize>,
 
     order: usize,
     n_equal_steps: usize,
@@ -100,6 +102,8 @@ impl<E, T: Real, Y: State<T>> Default for BackwardDifferentiationFormula<E, T, Y
             y_prev: Y::zeros(),
             h_prev: T::zero(),
             d: core::array::from_fn(|_| Y::zeros()),
+            dense_d: core::array::from_fn(|_| Y::zeros()),
+            dense_order: None,
 
             order: 1,
             n_equal_steps: 0,
