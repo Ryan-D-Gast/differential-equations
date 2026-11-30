@@ -318,13 +318,9 @@ impl<T: Real, Y: State<T>, const O: usize, const S: usize, const I: usize> Inter
         let poly = (1..ilast)
             .rev()
             .fold(self.cont[ilast].clone(), |mut acc, i| {
-                let factor = if i >= 4 {
-                    // For the higher-order part (conpar), alternate s and s1 based on index parity
-                    if (ilast - i) % 2 == 1 { s1 } else { s }
-                } else {
-                    // For the main polynomial part, pattern is [s1, s, s1] for indices [3, 2, 1]
-                    if i % 2 == 1 { s1 } else { s }
-                };
+                // Hairer's contd5/contd8 alternate s1 (odd i) and s (even i)
+                // through conpar as well: cont[4] + (cont[5] + (cont[6] + cont[7]*s)*s1)*s.
+                let factor = if i % 2 == 1 { s1 } else { s };
                 acc.scale_by(factor);
                 acc.add_scaled(T::one(), &self.cont[i]);
                 acc

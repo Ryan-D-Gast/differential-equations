@@ -9,7 +9,8 @@ use differential_equations::{
     },
     traits::State,
 };
-use systems::ExponentialGrowth;
+use nalgebra::SVector;
+use systems::{ExponentialGrowth, HarmonicOscillator};
 
 macro_rules! test_interpolation {
     (
@@ -105,4 +106,25 @@ fn backward_differentiation_formula_interpolation_all_eval_points() {
             results.y[i]
         );
     }
+}
+
+#[test]
+fn dop853_dense_output_matches_step_accuracy() {
+    // y'' = -y with y(0) = 1, y'(0) = 0, so y(t) = cos t.
+    let system = HarmonicOscillator { k: 1.0 };
+    let t_eval: Vec<f64> = (1..=400).map(|i| 0.1 * f64::from(i) + 0.0123).collect();
+    let results = IVP::ode(&system, 0.0, 40.0123, SVector::<f64, 2>::new(1.0, 0.0))
+        .t_eval(t_eval)
+        .method(ExplicitRungeKutta::dop853().rtol(1e-10).atol(1e-9))
+        .solve()
+        .unwrap();
+
+    let max_error = results
+        .t
+        .iter()
+        .zip(&results.y)
+        .map(|(t, y)| (y[0] - t.cos()).abs().max((y[1] + t.sin()).abs()))
+        .fold(0.0, f64::max);
+    // The steps alone are accurate to about 5e-9 here.
+    assert!(max_error < 5e-8, "DOP853 dense output error {max_error:e}");
 }

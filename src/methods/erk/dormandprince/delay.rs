@@ -457,17 +457,8 @@ impl<T: Real, Y: State<T>, const O: usize, const S: usize, const I: usize>
                     let poly = (1..ilast)
                         .rev()
                         .fold(self.cont[ilast].clone(), |mut acc, i| {
-                            let factor = if i >= 4 {
-                                if (ilast - i) % 2 == 1 {
-                                    one_minus_theta
-                                } else {
-                                    theta
-                                }
-                            } else if i % 2 == 1 {
-                                one_minus_theta
-                            } else {
-                                theta
-                            };
+                            // Odd i take 1 - theta and even i take theta, through conpar as well.
+                            let factor = if i % 2 == 1 { one_minus_theta } else { theta };
                             acc.scale_by(factor);
                             acc.add_scaled(T::one(), &self.cont[i]);
                             acc
@@ -554,17 +545,8 @@ impl<T: Real, Y: State<T>, const O: usize, const S: usize, const I: usize> Inter
         let poly = (1..ilast)
             .rev()
             .fold(self.cont[ilast].clone(), |mut acc, i| {
-                let factor = if i >= 4 {
-                    if (ilast - i) % 2 == 1 {
-                        one_minus_theta
-                    } else {
-                        theta
-                    }
-                } else if i % 2 == 1 {
-                    one_minus_theta
-                } else {
-                    theta
-                };
+                // Odd i take 1 - theta and even i take theta, through conpar as well.
+                let factor = if i % 2 == 1 { one_minus_theta } else { theta };
                 acc.scale_by(factor);
                 acc.add_scaled(T::one(), &self.cont[i]);
                 acc
