@@ -1,7 +1,7 @@
 //! Dormand-Prince Runge-Kutta methods for ODEs
 use crate::{
     error::Error,
-    interpolate::Interpolation,
+    interpolate::{Interpolation, interpolation_out_of_bounds},
     methods::{DormandPrince, ExplicitRungeKutta, Ordinary, h_init::InitialStepSize},
     ode::{ODE, OrdinaryNumericalMethod},
     stats::Evals,
@@ -301,7 +301,7 @@ impl<T: Real, Y: State<T>, const O: usize, const S: usize, const I: usize> Inter
 {
     fn interpolate(&mut self, t_interp: T) -> Result<Y, Error<T, Y>> {
         // Check if interpolation is out of bounds
-        if t_interp < self.t_prev || t_interp > self.t {
+        if interpolation_out_of_bounds(t_interp, self.t_prev, self.t) {
             return Err(Error::OutOfBounds {
                 t_interp,
                 t_prev: self.t_prev,

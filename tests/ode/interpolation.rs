@@ -4,8 +4,8 @@ use super::systems;
 use differential_equations::{
     ivp::IVP,
     methods::{
-        AdamsPredictorCorrector, BackwardDifferentiationFormula, ExplicitRungeKutta,
-        ImplicitRungeKutta,
+        AdamsPredictorCorrector, BackwardDifferentiationFormula, DiagonallyImplicitRungeKutta,
+        ExplicitRungeKutta, ImplicitRungeKutta,
     },
     traits::State,
 };
@@ -84,6 +84,62 @@ fn interpolation() {
         // Euler's method produces less accurate y values thus affecting the interpolation
         // cubic Hermite interpolation is used.
         solver_name: Euler, solver: ExplicitRungeKutta::euler(0.01)
+    }
+}
+
+#[test]
+fn backward_integration_returns_off_step_values() {
+    let times = [1.0_f64, 0.537, 0.021, 0.0];
+    macro_rules! check {
+        ($solver:expr) => {
+            let solution = IVP::ode_from_fn(|_, _: &f64, dy: &mut f64| *dy = 1.0, 1.0, 0.0, 2.0)
+                .t_eval(times)
+                .method($solver)
+                .solve()
+                .unwrap();
+            assert_eq!(solution.t, times, "{}", stringify!($solver));
+            for (t, y) in solution.t.iter().zip(solution.y) {
+                assert!(
+                    (y - (1.0 + t)).abs() < 1e-11,
+                    "{} at {t}: {y}",
+                    stringify!($solver)
+                );
+            }
+        };
+    }
+    check!(ExplicitRungeKutta::dop853());
+    check!(ExplicitRungeKutta::dopri5());
+    check!(ExplicitRungeKutta::rkv655e());
+    check!(ExplicitRungeKutta::rk4(-0.1));
+    check!(DiagonallyImplicitRungeKutta::esdirk33(-0.1));
+    check!(DiagonallyImplicitRungeKutta::sdirk21());
+    check!(ImplicitRungeKutta::crank_nicolson(-0.1));
+    check!(ImplicitRungeKutta::gauss_legendre_6());
+    check!(ImplicitRungeKutta::radau5());
+    check!(AdamsPredictorCorrector::f4(-0.01));
+    check!(AdamsPredictorCorrector::v4().h0(-0.01));
+    check!(BackwardDifferentiationFormula::adaptive());
+}
+
+#[test]
+fn bdf_dense_output_survives_step_size_changes() {
+    let times = [0.05, 0.15, 0.25, 0.35];
+    for h_max in [f64::INFINITY, 0.1] {
+        let solution = IVP::ode_from_fn(|_, _: &f64, dy: &mut f64| *dy = 1.0, 0.0, 0.4, 1.0)
+            .t_eval(times)
+            .method(
+                BackwardDifferentiationFormula::adaptive()
+                    .h0(0.1)
+                    .h_max(h_max)
+                    .max_order(1),
+            )
+            .solve()
+            .unwrap();
+
+        assert_eq!(solution.t, times);
+        for (t, y) in solution.t.iter().zip(solution.y) {
+            assert!((y - (1.0 + t)).abs() < 1e-12, "BDF at {t}: {y}");
+        }
     }
 }
 

@@ -1,7 +1,7 @@
 //! Adaptive DIRK for ODEs
 use crate::{
     error::Error,
-    interpolate::{Interpolation, cubic_hermite_interpolate},
+    interpolate::{Interpolation, cubic_hermite_interpolate, interpolation_out_of_bounds},
     linalg::Matrix,
     methods::h_init::InitialStepSize,
     methods::{Adaptive, DiagonallyImplicitRungeKutta, Ordinary},
@@ -347,7 +347,7 @@ impl<T: Real, Y: State<T>, const O: usize, const S: usize, const I: usize> Inter
 {
     fn interpolate(&mut self, t_interp: T) -> Result<Y, Error<T, Y>> {
         // Check if t is within bounds
-        if t_interp < self.t_prev || t_interp > self.t {
+        if interpolation_out_of_bounds(t_interp, self.t_prev, self.t) {
             return Err(Error::OutOfBounds {
                 t_interp,
                 t_prev: self.t_prev,

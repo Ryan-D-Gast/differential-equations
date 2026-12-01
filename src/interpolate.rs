@@ -26,6 +26,10 @@ where
     fn interpolate(&mut self, t_interp: T) -> Result<Y, Error<T, Y>>;
 }
 
+pub(crate) fn interpolation_out_of_bounds<T: Real>(t: T, t_prev: T, t_curr: T) -> bool {
+    t < t_prev.min(t_curr) || t > t_prev.max(t_curr)
+}
+
 /// Cubic Hermite interpolation over `[t0, t1]`.
 ///
 /// Uses endpoint values and derivatives to construct a smooth
