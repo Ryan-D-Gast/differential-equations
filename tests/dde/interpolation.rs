@@ -204,3 +204,42 @@ fn state_dependent_lag_at_an_intermediate_stage_limits_the_step() {
         differential_equations::error::Error::StepSize { .. }
     ));
 }
+
+#[test]
+fn dop853_dense_output_matches_analytic_history() {
+    let lag = 0.94_f64;
+    let times = [0.123_f64, 0.347, 0.7123, 0.954];
+    let result = IVP::dde_from_fn(
+        |t: f64, _: &f64, yd: &[f64; 1], dy: &mut f64| {
+            let exact = (t - lag).sin();
+            assert!(
+                (yd[0] - exact).abs() < 1e-9,
+                "DOP853 delayed state at {t}: {}",
+                yd[0]
+            );
+            *dy = t.cos() + yd[0] - exact;
+        },
+        |_, _, lags| lags[0] = lag,
+        0.0,
+        1.0,
+        0.0,
+        f64::sin,
+    )
+    .t_eval(times)
+    .method(
+        ExplicitRungeKutta::dop853()
+            .h0(0.5)
+            .h_max(0.5)
+            .atol(1e-5)
+            .rtol(1e-5),
+    )
+    .solve()
+    .unwrap();
+
+    assert_eq!(result.steps.accepted, 2);
+    assert_eq!(result.t, times);
+    assert_eq!(result.y.len(), times.len());
+    for (t, y) in result.t.iter().zip(result.y) {
+        assert!((y - t.sin()).abs() < 1e-9, "DOP853 at {t}: {y}");
+    }
+}

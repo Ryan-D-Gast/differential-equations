@@ -170,17 +170,24 @@ fn dop853_dense_output_matches_step_accuracy() {
     let system = HarmonicOscillator { k: 1.0 };
     let t_eval: Vec<f64> = (1..=400).map(|i| 0.1 * f64::from(i) + 0.0123).collect();
     let results = IVP::ode(&system, 0.0, 40.0123, SVector::<f64, 2>::new(1.0, 0.0))
-        .t_eval(t_eval)
+        .t_eval(&t_eval)
         .method(ExplicitRungeKutta::dop853().rtol(1e-10).atol(1e-9))
         .solve()
         .unwrap();
 
-    let max_error = results
-        .t
-        .iter()
-        .zip(&results.y)
-        .map(|(t, y)| (y[0] - t.cos()).abs().max((y[1] + t.sin()).abs()))
-        .fold(0.0, f64::max);
+    assert_eq!(results.t, t_eval);
+    assert_eq!(results.y.len(), t_eval.len());
     // The steps alone are accurate to about 5e-9 here.
-    assert!(max_error < 5e-8, "DOP853 dense output error {max_error:e}");
+    for (t, y) in results.t.iter().zip(&results.y) {
+        assert!(
+            (y[0] - t.cos()).abs() < 5e-8,
+            "DOP853 position at {t}: {}",
+            y[0]
+        );
+        assert!(
+            (y[1] + t.sin()).abs() < 5e-8,
+            "DOP853 velocity at {t}: {}",
+            y[1]
+        );
+    }
 }
