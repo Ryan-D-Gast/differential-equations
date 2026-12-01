@@ -1,6 +1,7 @@
 //! Explicit Runge-Kutta (ERK) methods
 
 mod adaptive;
+mod delay;
 mod dormandprince;
 mod fixed;
 

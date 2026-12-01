@@ -1,6 +1,6 @@
 use crate::{
     error::Error,
-    interpolate::Interpolation,
+    interpolate::{Interpolation, interpolation_out_of_bounds},
     linalg::{Matrix, lin_solve, lu_decomp},
     methods::{Ordinary, h_init::InitialStepSize},
     ode::{ODE, OrdinaryNumericalMethod},
@@ -95,11 +95,21 @@ impl<T: Real, Y: State<T>> BackwardDifferentiationFormula<Ordinary, T, Y> {
         r
     }
 
+    fn save_dense_output(&mut self) {
+        if self.dense_order.is_none() && self.t != self.t_prev {
+            for i in 0..=self.order {
+                self.dense_d[i].clone_from(&self.d[i]);
+            }
+            self.dense_order = Some(self.order);
+        }
+    }
+
     fn change_d(&mut self, order: usize, factor: T) {
         if factor == T::one() {
             return;
         }
 
+        self.save_dense_output();
         let r = Self::compute_r(order, factor);
         let u = Self::compute_r(order, T::one());
         let mut ru = [[T::zero(); BACKWARD_DIFFERENTIATION_FORMULA_ROWS];
@@ -201,9 +211,9 @@ impl<T: Real, Y: State<T>> BackwardDifferentiationFormula<Ordinary, T, Y> {
     }
 
     fn apply_step_factor(&mut self, order: usize, factor: T) {
-        self.h = constrain_step_size(self.h * factor, self.h_min, self.h_max);
-        self.h = (self.filter)(self.h);
-        self.change_d(order, factor);
+        let h = (self.filter)(constrain_step_size(self.h * factor, self.h_min, self.h_max));
+        self.change_d(order, h / self.h);
+        self.h = h;
         self.n_equal_steps = 0;
         self.lu_valid = false;
     }
@@ -239,6 +249,7 @@ impl<T: Real, Y: State<T>> OrdinaryNumericalMethod<T, Y>
         self.y_prev = y0.clone();
         self.h_prev = self.h;
         self.order = 1;
+        self.dense_order = None;
         self.n_equal_steps = 0;
         self.steps = 0;
         self.lu_valid = false;
@@ -374,6 +385,7 @@ impl<T: Real, Y: State<T>> OrdinaryNumericalMethod<T, Y>
         self.h_prev = self.h;
         self.t += self.h;
         self.y = accepted_y;
+        self.dense_order = None;
         self.steps += 1;
         self.n_equal_steps += 1;
 
@@ -416,8 +428,11 @@ impl<T: Real, Y: State<T>> OrdinaryNumericalMethod<T, Y>
                 delta_order = 1;
             }
 
-            order = (order as isize + delta_order) as usize;
-            self.order = order;
+            if delta_order != 0 {
+                self.save_dense_output();
+                order = (order as isize + delta_order) as usize;
+                self.order = order;
+            }
 
             let factor = self.max_scale.min(accepted_safety * best_factor);
             self.apply_step_factor(order, factor);
@@ -469,7 +484,7 @@ impl<T: Real, Y: State<T>> OrdinaryNumericalMethod<T, Y>
 
 impl<T: Real, Y: State<T>> Interpolation<T, Y> for BackwardDifferentiationFormula<Ordinary, T, Y> {
     fn interpolate(&mut self, t_interp: T) -> Result<Y, Error<T, Y>> {
-        if t_interp < self.t_prev || t_interp > self.t {
+        if interpolation_out_of_bounds(t_interp, self.t_prev, self.t) {
             return Err(Error::OutOfBounds {
                 t_interp,
                 t_prev: self.t_prev,
@@ -481,13 +496,17 @@ impl<T: Real, Y: State<T>> Interpolation<T, Y> for BackwardDifferentiationFormul
             return Ok(self.y.clone());
         }
 
-        let mut y_interp = self.d[0].clone();
+        let differences = match self.dense_order {
+            Some(order) => &self.dense_d[..=order],
+            None => &self.d[..=self.order],
+        };
+        let mut y_interp = differences[0].clone();
         let mut product = T::one();
-        for j in 1..=self.order {
+        for (j, difference) in differences.iter().enumerate().skip(1) {
             let shift = self.t - self.h_prev * Self::order_scalar(j - 1);
             let denom = self.h_prev * Self::order_scalar(j);
             product = product * (t_interp - shift) / denom;
-            y_interp.add_scaled(product, &self.d[j]);
+            y_interp.add_scaled(product, difference);
         }
 
         Ok(y_interp)

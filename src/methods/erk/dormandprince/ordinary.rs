@@ -1,7 +1,7 @@
 //! Dormand-Prince Runge-Kutta methods for ODEs
 use crate::{
     error::Error,
-    interpolate::Interpolation,
+    interpolate::{Interpolation, interpolation_out_of_bounds},
     methods::{DormandPrince, ExplicitRungeKutta, Ordinary, h_init::InitialStepSize},
     ode::{ODE, OrdinaryNumericalMethod},
     stats::Evals,
@@ -301,7 +301,7 @@ impl<T: Real, Y: State<T>, const O: usize, const S: usize, const I: usize> Inter
 {
     fn interpolate(&mut self, t_interp: T) -> Result<Y, Error<T, Y>> {
         // Check if interpolation is out of bounds
-        if t_interp < self.t_prev || t_interp > self.t {
+        if interpolation_out_of_bounds(t_interp, self.t_prev, self.t) {
             return Err(Error::OutOfBounds {
                 t_interp,
                 t_prev: self.t_prev,
@@ -318,13 +318,9 @@ impl<T: Real, Y: State<T>, const O: usize, const S: usize, const I: usize> Inter
         let poly = (1..ilast)
             .rev()
             .fold(self.cont[ilast].clone(), |mut acc, i| {
-                let factor = if i >= 4 {
-                    // For the higher-order part (conpar), alternate s and s1 based on index parity
-                    if (ilast - i) % 2 == 1 { s1 } else { s }
-                } else {
-                    // For the main polynomial part, pattern is [s1, s, s1] for indices [3, 2, 1]
-                    if i % 2 == 1 { s1 } else { s }
-                };
+                // Hairer's contd5/contd8 alternate s1 (odd i) and s (even i)
+                // through conpar as well: cont[4] + (cont[5] + (cont[6] + cont[7]*s)*s1)*s.
+                let factor = if i % 2 == 1 { s1 } else { s };
                 acc.scale_by(factor);
                 acc.add_scaled(T::one(), &self.cont[i]);
                 acc
