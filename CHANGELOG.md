@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.7.1 - 2026-12-01
+
+- Fixed DOP853 dense output for ODEs and DDEs by correcting the interpolation polynomial.
+  [PR #115](https://github.com/Ryan-D-Gast/differential-equations/pull/115)
+- Fixed backward dense output and preserved the final `t_eval` sample when integration ends
+  within floating-point roundoff of the requested time.
+- Fixed BDF dense output when the next step changes size or order.
+- Fixed Verner and Dormand-Prince DDE history lookups. When a stage needs a delayed value
+  beyond the last accepted step, the solver retries with a shorter step.
+- Updated `differential-equations-derive` to v0.2.2. Derived states support runtime-sized
+  `Vec<T>` fields and dynamic fields backed by nalgebra, ndarray, and faer.
+
 ## v0.7.0 - 2026-10-11
 
 - Added PDE method of lines, finite volume, Yee grid, and incompressible flow projection backends.
