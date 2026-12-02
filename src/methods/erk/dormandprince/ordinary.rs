@@ -309,26 +309,6 @@ impl<T: Real, Y: State<T>, const O: usize, const S: usize, const I: usize> Inter
             });
         }
 
-        // Evaluate the interpolation polynomial at the requested time
-        let s = (t_interp - self.t_prev) / self.h_prev;
-        let s1 = T::one() - s;
-
-        // Functional implementation of: cont[0] + (cont[1] + (cont[2] + (cont[3] + conpar*s1)*s)*s1)*s
-        let ilast = self.cont.len() - 1;
-        let poly = (1..ilast)
-            .rev()
-            .fold(self.cont[ilast].clone(), |mut acc, i| {
-                // Hairer's contd5/contd8 alternate s1 (odd i) and s (even i)
-                // through conpar as well: cont[4] + (cont[5] + (cont[6] + cont[7]*s)*s1)*s.
-                let factor = if i % 2 == 1 { s1 } else { s };
-                acc.scale_by(factor);
-                acc.add_scaled(T::one(), &self.cont[i]);
-                acc
-            });
-
-        // Final multiplication by s for the outermost level
-        let y_interp = self.cont[0].plus_scaled(s, &poly);
-
-        Ok(y_interp)
+        Ok(self.dense_value(t_interp))
     }
 }

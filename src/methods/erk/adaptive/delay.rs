@@ -11,8 +11,6 @@ use crate::{
     utils::{constrain_step_size, validate_step_size_parameters},
 };
 
-use super::super::delay::initial_delay_values;
-
 impl<
     const L: usize,
     T: Real,
@@ -27,54 +25,17 @@ impl<
     where
         F: DDE<L, T, Y> + ?Sized,
     {
-        let mut evals = Evals::new();
+        let mut evals = self.initialize_delay_history(dde, t0, tf, y0, phi)?;
 
-        // DDE requires at least one lag
-        if L == 0 {
-            return Err(Error::NoLags);
-        }
-
-        // Init solver state
-        self.t0 = t0;
-        self.t = t0;
-        self.y = y0.clone();
-        self.dydt = y0.zeros_like();
-        self.y_prev = y0.clone();
-        self.dydt_prev = y0.zeros_like();
-        self.k = core::array::from_fn(|_| y0.zeros_like());
-        self.cont = core::array::from_fn(|_| y0.zeros_like());
-        self.t_prev = self.t;
-        self.y_prev = self.y.clone();
-        self.status = Status::Initialized;
-        self.steps = 0;
-        self.stiffness_counter = 0;
-        self.history.clear();
-        self.h_prev = T::zero();
-
-        let y_delayed = initial_delay_values(dde, t0, tf, y0, phi)?;
-
-        // Initial derivative and seed history
-        dde.diff(self.t, &self.y, &y_delayed, &mut self.dydt);
-        evals.function += 1;
-        self.dydt_prev = self.dydt.clone(); // Store initial state in history
-        self.history
-            .push_back((self.t, self.y.clone(), self.dydt.clone()));
-
-        // Initial step size
         if self.h0 == T::zero() {
-            // Adaptive step size for DDEs
             self.h0 = InitialStepSize::<Delay>::compute(
                 dde, t0, tf, y0, self.order, &self.rtol, &self.atol, self.h_min, self.h_max, phi,
                 &self.dydt, &mut evals,
             );
         }
 
-        // Validate initial step size
-        {
-            let h0 =
-                validate_step_size_parameters::<T, Y>(self.h0, self.h_min, self.h_max, t0, tf)?;
-            self.h = (self.filter)(h0)
-        }
+        let h0 = validate_step_size_parameters(self.h0, self.h_min, self.h_max, t0, tf)?;
+        self.h = (self.filter)(h0);
         Ok(evals)
     }
 
@@ -85,27 +46,23 @@ impl<
         let mut evals = Evals::new();
 
         // Validate step size
-        if self.h.abs() < self.h_prev.abs() * T::from_f64(1e-14).unwrap() {
-            self.status = Status::Error(Error::StepSize {
+        if self.h.abs() < self.h_prev.abs() * T::from_f64(1e-14).expect("1e-14 is representable") {
+            let error = Error::StepSize {
                 t: self.t,
                 y: self.y.clone(),
-            });
-            return Err(Error::StepSize {
-                t: self.t,
-                y: self.y.clone(),
-            });
+            };
+            self.status = Status::Error(error.clone());
+            return Err(error);
         }
 
         // Max steps
         if self.steps >= self.max_steps {
-            self.status = Status::Error(Error::MaxSteps {
+            let error = Error::MaxSteps {
                 t: self.t,
                 y: self.y.clone(),
-            });
-            return Err(Error::MaxSteps {
-                t: self.t,
-                y: self.y.clone(),
-            });
+            };
+            self.status = Status::Error(error.clone());
+            return Err(error);
         }
         self.steps += 1;
 

@@ -4,13 +4,11 @@ use crate::{
     dde::DDE,
     error::Error,
     interpolate::{cubic_hermite_interpolate, interpolation_out_of_bounds},
-    methods::Delay,
+    methods::{Delay, ExplicitRungeKutta},
     stats::Evals,
     status::Status,
     traits::{Real, State},
 };
-
-use super::ExplicitRungeKutta;
 
 pub(super) enum DelayStepError<T: Real, Y: State<T>> {
     ShortLag(T),
@@ -21,28 +19,6 @@ impl<T: Real, Y: State<T>> From<Error<T, Y>> for DelayStepError<T, Y> {
     fn from(error: Error<T, Y>) -> Self {
         Self::Failed(error)
     }
-}
-
-pub(super) fn initial_delay_values<const L: usize, T: Real, Y: State<T>>(
-    dde: &(impl DDE<L, T, Y> + ?Sized),
-    t0: T,
-    tf: T,
-    y0: &Y,
-    phi: &impl Fn(T) -> Y,
-) -> Result<[Y; L], Error<T, Y>> {
-    let mut lags = [T::zero(); L];
-    dde.lags(t0, y0, &mut lags);
-    let mut delayed = core::array::from_fn(|_| y0.zeros_like());
-    let direction = (tf - t0).signum();
-    for (lag, value) in lags.into_iter().zip(&mut delayed) {
-        validate_lag(lag, direction)?;
-        *value = if lag == T::zero() {
-            y0.clone()
-        } else {
-            phi(t0 - lag)
-        };
-    }
-    Ok(delayed)
 }
 
 pub(super) fn validate_lag<T: Real, Y: State<T>>(lag: T, direction: T) -> Result<(), Error<T, Y>> {
@@ -57,7 +33,58 @@ pub(super) fn validate_lag<T: Real, Y: State<T>>(lag: T, direction: T) -> Result
 impl<F, T: Real, Y: State<T>, const O: usize, const S: usize, const I: usize>
     ExplicitRungeKutta<Delay, F, T, Y, O, S, I>
 {
-    pub(super) fn stage_delay_time(&self, t_stage: T, lag: T) -> Result<T, DelayStepError<T, Y>> {
+    pub(super) fn initialize_delay_history<const L: usize>(
+        &mut self,
+        dde: &(impl DDE<L, T, Y> + ?Sized),
+        t0: T,
+        tf: T,
+        y0: &Y,
+        phi: &impl Fn(T) -> Y,
+    ) -> Result<Evals, Error<T, Y>> {
+        if L == 0 {
+            return Err(Error::NoLags);
+        }
+
+        self.t0 = t0;
+        self.t = t0;
+        self.t_prev = t0;
+        self.h_prev = T::zero();
+        self.y = y0.clone();
+        self.y_prev = y0.clone();
+        self.dydt = y0.zeros_like();
+        self.dydt_prev = y0.zeros_like();
+        self.k = core::array::from_fn(|_| y0.zeros_like());
+        self.cont = core::array::from_fn(|_| y0.zeros_like());
+        self.steps = 0;
+        self.stiffness_counter = 0;
+        self.non_stiffness_counter = 0;
+        self.status = Status::Initialized;
+        self.history.clear();
+
+        let mut lags = [T::zero(); L];
+        dde.lags(t0, y0, &mut lags);
+        let mut delayed = core::array::from_fn(|_| y0.zeros_like());
+        let direction = (tf - t0).signum();
+        for (lag, value) in lags.into_iter().zip(&mut delayed) {
+            validate_lag(lag, direction)?;
+            *value = if lag == T::zero() {
+                y0.clone()
+            } else {
+                phi(t0 - lag)
+            };
+        }
+
+        dde.diff(t0, &self.y, &delayed, &mut self.dydt);
+        self.dydt_prev.clone_from(&self.dydt);
+        self.history
+            .push_back((t0, self.y.clone(), self.dydt.clone()));
+
+        let mut evals = Evals::new();
+        evals.function = 1;
+        Ok(evals)
+    }
+
+    fn stage_delay_time(&self, t_stage: T, lag: T) -> Result<T, DelayStepError<T, Y>> {
         let direction = self.h.signum();
         validate_lag(lag, direction)?;
         let latest_stage = self.t + lag;
@@ -120,7 +147,7 @@ impl<F, T: Real, Y: State<T>, const O: usize, const S: usize, const I: usize>
         }
     }
 
-    pub(super) fn older_delay_value(&self, t_delayed: T) -> Result<Y, Error<T, Y>> {
+    fn older_delay_value(&self, t_delayed: T) -> Result<Y, Error<T, Y>> {
         let direction = self.h.signum();
         let right = self
             .history

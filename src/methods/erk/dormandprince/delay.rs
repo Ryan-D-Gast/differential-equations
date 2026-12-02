@@ -3,15 +3,13 @@
 use crate::{
     dde::{DDE, DelayNumericalMethod},
     error::Error,
-    interpolate::Interpolation,
+    interpolate::{Interpolation, interpolation_out_of_bounds},
     methods::{Delay, DormandPrince, ExplicitRungeKutta, h_init::InitialStepSize},
     stats::Evals,
     status::Status,
     traits::{Real, State},
     utils::{constrain_step_size, validate_step_size_parameters},
 };
-
-use super::super::delay::{DelayStepError, initial_delay_values};
 
 impl<
     const L: usize,
@@ -27,57 +25,17 @@ impl<
     where
         F: DDE<L, T, Y> + ?Sized,
     {
-        let mut evals = Evals::new();
+        let mut evals = self.initialize_delay_history(dde, t0, tf, y0, phi)?;
 
-        // DDE requires at least one lag
-        if L == 0 {
-            return Err(Error::NoLags);
-        }
-
-        // Initialize solver state
-        self.t0 = t0;
-        self.t = t0;
-        self.y = y0.clone();
-        self.dydt = y0.zeros_like();
-        self.y_prev = y0.clone();
-        self.dydt_prev = y0.zeros_like();
-        self.k = core::array::from_fn(|_| y0.zeros_like());
-        self.cont = core::array::from_fn(|_| y0.zeros_like());
-        self.t_prev = self.t;
-        self.y_prev = self.y.clone();
-        self.status = Status::Initialized;
-        self.steps = 0;
-        self.stiffness_counter = 0;
-        self.non_stiffness_counter = 0;
-        self.history.clear();
-        self.h_prev = T::zero();
-
-        let y_delayed = initial_delay_values(dde, t0, tf, y0, phi)?;
-
-        // Initial derivative
-        dde.diff(self.t, &self.y, &y_delayed, &mut self.k[0]);
-        self.dydt = self.k[0].clone();
-        evals.function += 1;
-        self.dydt_prev = self.dydt.clone();
-
-        // Seed history
-        self.history
-            .push_back((self.t, self.y.clone(), self.dydt.clone()));
-
-        // Initial step size
         if self.h0 == T::zero() {
             self.h0 = InitialStepSize::<Delay>::compute(
                 dde, t0, tf, y0, self.order, &self.rtol, &self.atol, self.h_min, self.h_max, phi,
-                &self.k[0], &mut evals,
+                &self.dydt, &mut evals,
             );
         }
 
-        // Validate and set initial step size h
-        {
-            let h0 =
-                validate_step_size_parameters::<T, Y>(self.h0, self.h_min, self.h_max, t0, tf)?;
-            self.h = (self.filter)(h0)
-        }
+        let h0 = validate_step_size_parameters(self.h0, self.h_min, self.h_max, t0, tf)?;
+        self.h = (self.filter)(h0);
         Ok(evals)
     }
 
@@ -88,27 +46,23 @@ impl<
         let mut evals = Evals::new();
 
         // Validate step size
-        if self.h.abs() < self.h_prev.abs() * T::from_f64(1e-14).unwrap() {
-            self.status = Status::Error(Error::StepSize {
+        if self.h.abs() < self.h_prev.abs() * T::from_f64(1e-14).expect("1e-14 is representable") {
+            let error = Error::StepSize {
                 t: self.t,
                 y: self.y.clone(),
-            });
-            return Err(Error::StepSize {
-                t: self.t,
-                y: self.y.clone(),
-            });
+            };
+            self.status = Status::Error(error.clone());
+            return Err(error);
         }
 
         // Check maximum number of steps
         if self.steps >= self.max_steps {
-            self.status = Status::Error(Error::MaxSteps {
+            let error = Error::MaxSteps {
                 t: self.t,
                 y: self.y.clone(),
-            });
-            return Err(Error::MaxSteps {
-                t: self.t,
-                y: self.y.clone(),
-            });
+            };
+            self.status = Status::Error(error.clone());
+            return Err(error);
         }
         self.steps += 1;
 
@@ -122,7 +76,9 @@ impl<
                 for j in 0..i {
                     y_stage.add_scaled(self.a[i][j] * self.h, &self.k[j]);
                 }
-                self.lagvals(dde, t_stage, &y_stage, &mut delayed, phi)?;
+                self.stage_delay_values(dde, t_stage, &y_stage, &mut delayed, phi, |t| {
+                    self.dense_delay_value(t)
+                })?;
                 dde.diff(t_stage, &y_stage, &delayed, &mut self.k[i]);
                 evals.function += 1;
             }
@@ -169,7 +125,9 @@ impl<
 
             if err_norm <= T::one() {
                 let t_new = self.t + self.h;
-                self.lagvals(dde, t_new, &y_new, &mut delayed, phi)?;
+                self.stage_delay_values(dde, t_new, &y_new, &mut delayed, phi, |t| {
+                    self.dense_delay_value(t)
+                })?;
                 let mut dydt_new = self.y.zeros_like();
                 dde.diff(t_new, &y_new, &delayed, &mut dydt_new);
                 evals.function += 1;
@@ -184,7 +142,9 @@ impl<
                             y_stage.add_scaled(self.a[i][j] * self.h, &self.k[j]);
                         }
                         let t_stage = self.t + self.c[i] * self.h;
-                        self.lagvals(dde, t_stage, &y_stage, &mut delayed, phi)?;
+                        self.stage_delay_values(dde, t_stage, &y_stage, &mut delayed, phi, |t| {
+                            self.dense_delay_value(t)
+                        })?;
                         dde.diff(t_stage, &y_stage, &delayed, &mut self.k[i]);
                         evals.function += 1;
                     }
@@ -285,59 +245,12 @@ impl<
 impl<T: Real, Y: State<T>, const O: usize, const S: usize, const I: usize>
     ExplicitRungeKutta<Delay, DormandPrince, T, Y, O, S, I>
 {
-    fn lagvals<const L: usize>(
-        &self,
-        dde: &(impl DDE<L, T, Y> + ?Sized),
-        t_stage: T,
-        y_stage: &Y,
-        yd: &mut [Y; L],
-        phi: &impl Fn(T) -> Y,
-    ) -> Result<(), DelayStepError<T, Y>> {
-        let mut lags = [T::zero(); L];
-        dde.lags(t_stage, y_stage, &mut lags);
-        for i in 0..L {
-            if lags[i] == T::zero() {
-                yd[i] = y_stage.clone();
-                continue;
-            }
-            let t_delayed = self.stage_delay_time(t_stage, lags[i])?;
-
-            // Check if delayed time falls within the history period (t_delayed <= t0)
-            if t_delayed == self.t {
-                yd[i] = self.y.clone();
-            } else if (t_delayed - self.t0) * self.h.signum() <= T::zero() {
-                yd[i] = phi(t_delayed);
-            } else if t_delayed == self.t_prev {
-                yd[i] = self.y_prev.clone();
-            // If t_delayed is after t_prev then use interpolation function
-            } else if (t_delayed - self.t_prev) * self.h.signum() > T::zero() {
-                if self.bi.is_some() {
-                    let theta = (t_delayed - self.t_prev) / self.h_prev;
-                    let one_minus_theta = T::one() - theta;
-
-                    // Functional implementation of: cont[0] + (cont[1] + (cont[2] + (cont[3] + conpar*s1)*s)*s1)*s
-                    let ilast = self.cont.len() - 1;
-                    let poly = (1..ilast)
-                        .rev()
-                        .fold(self.cont[ilast].clone(), |mut acc, i| {
-                            // Odd i take 1 - theta and even i take theta, through conpar as well.
-                            let factor = if i % 2 == 1 { one_minus_theta } else { theta };
-                            acc.scale_by(factor);
-                            acc.add_scaled(T::one(), &self.cont[i]);
-                            acc
-                        });
-
-                    // Final multiplication by theta for the outermost level
-                    let y_interp = self.cont[0].plus_scaled(theta, &poly);
-                    yd[i] = y_interp;
-                } else {
-                    yd[i] = self.hermite_delay_value(t_delayed);
-                }
-            } else {
-                yd[i] = self.older_delay_value(t_delayed)?;
-            }
+    fn dense_delay_value(&self, t: T) -> Y {
+        if self.bi.is_some() {
+            self.dense_value(t)
+        } else {
+            self.hermite_delay_value(t)
         }
-        Ok(())
     }
 }
 
@@ -345,9 +258,7 @@ impl<T: Real, Y: State<T>, const O: usize, const S: usize, const I: usize> Inter
     for ExplicitRungeKutta<Delay, DormandPrince, T, Y, O, S, I>
 {
     fn interpolate(&mut self, t_interp: T) -> Result<Y, Error<T, Y>> {
-        // Check if interpolation is out of bounds
-        let dir = (self.t - self.t_prev).signum();
-        if (t_interp - self.t_prev) * dir < T::zero() || (t_interp - self.t) * dir > T::zero() {
+        if interpolation_out_of_bounds(t_interp, self.t_prev, self.t) {
             return Err(Error::OutOfBounds {
                 t_interp,
                 t_prev: self.t_prev,
@@ -358,25 +269,6 @@ impl<T: Real, Y: State<T>, const O: usize, const S: usize, const I: usize> Inter
         if t_interp == self.t {
             return Ok(self.y.clone());
         }
-        // Evaluate the interpolation polynomial at the requested time
-        let theta = (t_interp - self.t_prev) / self.h_prev;
-        let one_minus_theta = T::one() - theta;
-
-        // Functional implementation of: cont[0] + (cont[1] + (cont[2] + (cont[3] + conpar*s1)*s)*s1)*s
-        let ilast = self.cont.len() - 1;
-        let poly = (1..ilast)
-            .rev()
-            .fold(self.cont[ilast].clone(), |mut acc, i| {
-                // Odd i take 1 - theta and even i take theta, through conpar as well.
-                let factor = if i % 2 == 1 { one_minus_theta } else { theta };
-                acc.scale_by(factor);
-                acc.add_scaled(T::one(), &self.cont[i]);
-                acc
-            });
-
-        // Final multiplication by theta for the outermost level
-        let y_interp = self.cont[0].plus_scaled(theta, &poly);
-
-        Ok(y_interp)
+        Ok(self.dense_value(t_interp))
     }
 }

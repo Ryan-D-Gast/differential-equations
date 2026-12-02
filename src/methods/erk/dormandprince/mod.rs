@@ -1,4 +1,4 @@
-//! Runge-Kutta solvers with support for dense output, embedded error estimation, and fixed steps.
+//! Dormand-Prince Runge-Kutta methods.
 
 mod delay;
 mod ordinary;
@@ -24,7 +24,6 @@ macro_rules! impl_erk_dormand_prince_constructor {
                 let bh = tableau.bh;
                 let er = tableau.er;
                 let bi = tableau.bi;
-                let fsal = true; // DOP methods are FSAL by definition, also this isn't used in implementation because its assumed but just for consistency
 
                 ExplicitRungeKutta {
                     c,
@@ -33,7 +32,7 @@ macro_rules! impl_erk_dormand_prince_constructor {
                     bh,
                     er,
                     bi,
-                    fsal,
+                    fsal: true,
                     ..Default::default()
                 }
             }
@@ -41,7 +40,6 @@ macro_rules! impl_erk_dormand_prince_constructor {
     };
 }
 
-// Adaptive step methods (embedded error estimation, cubic Hermite interpolation)
 impl_erk_dormand_prince_constructor!(
     dop853,
     8,
@@ -56,3 +54,21 @@ impl_erk_dormand_prince_constructor!(
     7,
     "Creates the DOPRI5 method (5th order, 7 stages)."
 );
+
+impl<E, T: Real, Y: State<T>, const O: usize, const S: usize, const I: usize>
+    ExplicitRungeKutta<E, DormandPrince, T, Y, O, S, I>
+{
+    fn dense_value(&self, t: T) -> Y {
+        let theta = (t - self.t_prev) / self.h_prev;
+        let complement = T::one() - theta;
+        let last = self.cont.len() - 1;
+        let mut value = self.cont[last].clone();
+        // CONTD5 and CONTD8 alternate factors throughout the nested polynomial.
+        for i in (1..last).rev() {
+            let factor = if i % 2 == 1 { complement } else { theta };
+            value.scale_by(factor);
+            value.add_scaled(T::one(), &self.cont[i]);
+        }
+        self.cont[0].plus_scaled(theta, &value)
+    }
+}
